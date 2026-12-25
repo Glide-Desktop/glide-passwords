@@ -127,13 +127,12 @@ fn only_an_explicit_access_denied_counts_as_a_refusal() {
 
 #[test]
 fn an_access_denied_reply_from_the_bus_counts_as_a_refusal() {
-    let call = zbus::Message::method_call("/org/glide/Shell1", "CopySecret").unwrap().build(&()).unwrap();
-    let reply = zbus::Message::error(&call.header(), ACCESS_DENIED).unwrap().build(&()).unwrap();
+    let call = zbus::Message::method_call("/org/glide/Shell1", "CopySecret").build(&()).unwrap();
+    let reply = zbus::Message::error(&call.header(), ACCESS_DENIED).build(&()).unwrap();
     let name = zbus::names::OwnedErrorName::try_from(ACCESS_DENIED).unwrap();
     assert_eq!(placement(&Err(zbus::Error::MethodError(name, None, reply))), Placement::Refused);
     let other = zbus::names::OwnedErrorName::try_from("org.freedesktop.DBus.Error.ServiceUnknown").unwrap();
-    let reply =
-        zbus::Message::error(&call.header(), "org.freedesktop.DBus.Error.ServiceUnknown").unwrap().build(&()).unwrap();
+    let reply = zbus::Message::error(&call.header(), "org.freedesktop.DBus.Error.ServiceUnknown").build(&()).unwrap();
     assert_eq!(placement(&Err(zbus::Error::MethodError(other, None, reply))), Placement::Absent);
 }
 

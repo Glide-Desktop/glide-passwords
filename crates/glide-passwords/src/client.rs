@@ -25,8 +25,8 @@ pub fn changes() -> impl Stream<Item = ()> {
                 let rule = zbus::MatchRule::builder()
                     .msg_type(zbus::message::Type::Signal)
                     .interface(BUS_INTERFACE)
-                    .and_then(|rule| rule.member(CHANGED))
-                    .map(zbus::match_rule::Builder::build);
+                    .member(CHANGED)
+                    .build();
                 if let Ok(rule) = rule
                     && let Ok(mut stream) = zbus::MessageStream::for_match_rule(rule, connection, None).await
                 {
