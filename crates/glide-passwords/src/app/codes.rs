@@ -1,7 +1,10 @@
+use std::time::Duration;
+
 use glide_ipc::keychain::{Code, ItemRef, Request, Response};
 use iced::Task;
 
 use super::{App, Message, ask, unix_now};
+use crate::model::Section;
 
 #[must_use]
 pub fn seconds_until(expires: u64, now: u64, period: u32) -> u32 {
@@ -28,6 +31,13 @@ impl App {
         {
             self.set_code(code);
         }
+    }
+
+    pub(super) fn tick_period(&self) -> Option<Duration> {
+        if self.code.is_some() || self.send.link_copied(self.now) {
+            return Some(Duration::from_secs(1));
+        }
+        (self.section == Section::Sends).then_some(Duration::from_mins(1))
     }
 
     pub(super) fn tick(&mut self) -> Task<Message> {

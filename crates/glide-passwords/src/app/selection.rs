@@ -1,7 +1,7 @@
-use glide_ipc::keychain::{ItemKind, ItemRef, Request, Response, SecretKind};
+use glide_ipc::keychain::{ItemRef, Request, Response, SecretKind};
 use iced::Task;
 
-use super::{App, Message, ask};
+use super::{App, Message, ask, unix_now};
 use crate::model::Section;
 
 impl App {
@@ -30,10 +30,26 @@ impl App {
     }
 
     pub(super) fn select(&mut self, item: ItemRef) -> Task<Message> {
+        if self.edit_when_loaded.as_ref() != Some(&item) {
+            self.forget_edit();
+        }
         self.selected = Some(item.clone());
         self.revealed = None;
         self.code = None;
         self.detail = self.detail.take().filter(|detail| detail.summary.item == item);
+        self.fetch(item)
+    }
+
+    fn forget_edit(&mut self) {
+        self.edit_when_loaded = None;
+        self.generate_on_edit = false;
+    }
+
+    pub(super) fn shows(&self, item: &ItemRef) -> bool {
+        self.detail.as_ref().is_some_and(|detail| &detail.summary.item == item)
+    }
+
+    pub(super) fn fetch(&self, item: ItemRef) -> Task<Message> {
         let detail = ask(Request::Item { item: item.clone() }, {
             let item = item.clone();
             move |result| Message::Detail(item.clone(), result)
@@ -57,7 +73,7 @@ impl App {
         let still = self.selected.as_ref().is_some_and(|item| visible.iter().any(|summary| &summary.item == item));
         if still {
             let item = self.selected.clone().expect("checked above");
-            return self.select(item);
+            return if self.shows(&item) { Task::none() } else { self.select(item) };
         }
         if let Some(first) = visible.first().map(|summary| summary.item.clone()) {
             return self.select(first);
@@ -71,6 +87,8 @@ impl App {
     pub(super) fn show_section(&mut self, section: Section) -> Task<Message> {
         self.section = section;
         self.editor = None;
+        self.revealed = None;
+        self.now = unix_now();
         if section == Section::Check {
             return self.check_leaks();
         }
@@ -78,16 +96,16 @@ impl App {
     }
 
     pub(super) fn detail_ready(&mut self, item: &ItemRef, result: Result<Response, String>) -> Task<Message> {
-        if self.selected.as_ref() == Some(item)
-            && let Ok(Response::Item { detail }) = result
-        {
-            self.detail = Some(*detail);
-            if std::mem::take(&mut self.edit_when_loaded) {
-                let kind = self.detail.as_ref().map_or(ItemKind::Login, |detail| detail.summary.kind);
-                return self.open_editor(Some(item), kind);
-            }
+        if self.selected.as_ref() != Some(item) {
+            return Task::none();
         }
-        Task::none()
+        let Ok(Response::Item { detail }) = result else {
+            self.forget_edit();
+            return Task::none();
+        };
+        let kind = detail.summary.kind;
+        self.detail = Some(*detail);
+        if self.edit_when_loaded.take().is_some() { self.open_editor(Some(item), kind) } else { Task::none() }
     }
 
     pub(super) fn reveal(&mut self) -> Task<Message> {

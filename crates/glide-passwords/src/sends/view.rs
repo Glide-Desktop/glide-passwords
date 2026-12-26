@@ -5,7 +5,7 @@ use glide_sdk::widget::{self as ui, ListRow, Severity, Size, Tone};
 use iced::widget::{Column, Space, column, container, row, text_input};
 use iced::{Alignment, Element, Fill, Padding};
 
-use super::{COPIED_HOLD, CUSTOM_DAYS, Event, Lifetime, unlocked_servers};
+use super::{CUSTOM_DAYS, Event, Lifetime, unlocked_servers};
 use crate::app::{App, Message, unix_now};
 use crate::i18n::Key;
 use crate::icons::Icon;
@@ -177,11 +177,13 @@ fn form_view(app: &App) -> Element<'_, Message> {
     .spacing(6);
     let text = column![
         ui::text(t(Key::TextLabel), TextStyle { weight: 520, ..TextStyle::CAP }).color(paint.fg_2()),
-        ui::text_area(&paint, &form.text)
-            .on_action(|action| Message::Sends(Event::Text(action)))
-            .font(glide_sdk::glide_iced::font::TABULAR)
-            .height(96)
-            .padding(Padding::from([SP2, SP3])),
+        ui::resting_caret(
+            ui::text_area(&paint, &form.text)
+                .on_action(|action| Message::Sends(Event::Text(action)))
+                .font(glide_sdk::glide_iced::font::TABULAR)
+                .height(96)
+                .padding(Padding::from([SP2, SP3]))
+        ),
     ]
     .spacing(6);
     let unlocked = unlocked_servers(&app.data.vaults);
@@ -293,7 +295,7 @@ fn created_view<'a>(app: &'a App, send: &'a Send) -> Element<'a, Message> {
     ]
     .spacing(SP4)
     .align_y(Alignment::Center);
-    let copied = app.send.copied_at.is_some_and(|at| app.now < at + COPIED_HOLD);
+    let copied = app.send.link_copied(app.now);
     let label = if copied { t(Key::CopiedShort) } else { t(Key::Copy) };
     let link = ui::link_field(&paint, &send.link, label, Some(Message::Sends(Event::CopyLink)));
     let qr = container(ui::card(

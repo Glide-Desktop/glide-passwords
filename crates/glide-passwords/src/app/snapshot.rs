@@ -46,6 +46,7 @@ impl App {
 
     pub(super) fn loaded(&mut self, snapshot: Snapshot) -> Task<Message> {
         let first = !self.loaded;
+        let before = self.selected.as_ref().and_then(|item| self.summary(item)).cloned();
         self.data = snapshot;
         self.loaded = true;
         self.failure = None;
@@ -59,6 +60,17 @@ impl App {
         if self.data.conflicts.is_empty() {
             self.conflict_open = false;
         }
-        self.keep_selection()
+        if let Some(created) = self.send.created.as_mut()
+            && let Some(fresh) =
+                self.data.sends.iter().find(|send| send.vault == created.vault && send.id == created.id)
+        {
+            created.clone_from(fresh);
+        }
+        let kept = self.keep_selection();
+        match self.selected.clone().filter(|item| self.shows(item)) {
+            Some(item) if before.is_some() && before.as_ref() == self.summary(&item) => self.fetch(item),
+            Some(item) => self.select(item),
+            None => kept,
+        }
     }
 }

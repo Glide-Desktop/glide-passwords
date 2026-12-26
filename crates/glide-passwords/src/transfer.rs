@@ -255,6 +255,9 @@ fn imported(app: &mut App, result: Result<Response, String>, shell: &mut Shell<M
 }
 
 fn exported(app: &mut App, result: Result<Response, String>, shell: &mut Shell<Message>) -> Task<Message> {
+    if !matches!(app.transfer, Some(Transfer::Export { busy: true, .. })) {
+        return Task::none();
+    }
     match result {
         Ok(Response::Exported { data, count }) => {
             app.transfer = Some(Transfer::Saving { data, count });

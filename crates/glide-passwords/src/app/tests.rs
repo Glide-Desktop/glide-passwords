@@ -1,7 +1,7 @@
 use glide_ipc::keychain::{Code, Detail, Hidden, ItemRef, LOCAL, Response};
 
 use super::clipboard::ACCESS_DENIED;
-use super::{App, Copied, Message, Placement, item_argument, placement, seconds_until, with_scheme};
+use super::{App, Copied, Message, Placement, Snapshot, item_argument, placement, seconds_until, with_scheme};
 
 #[test]
 fn the_item_argument_names_a_vault_and_an_id() {
@@ -178,4 +178,160 @@ fn revealing_a_password_in_one_form_leaves_every_other_form_masked() {
 fn sites_get_a_scheme_when_they_lack_one() {
     assert_eq!(with_scheme("github.com"), "https://github.com");
     assert_eq!(with_scheme("http://192.168.1.1"), "http://192.168.1.1");
+}
+
+fn detail_of(id: &str, modified: u64) -> Box<Detail> {
+    Box::new(
+        serde_json::from_value(serde_json::json!({
+            "summary": {
+                "item": { "vault": LOCAL, "id": id }, "kind": "login", "name": id, "username": "",
+                "folder": "", "sites": [], "apps": [], "has_password": true, "has_totp": false,
+                "has_passkey": false, "favorite": false, "created": 0, "modified": modified, "deleted": false,
+                "strength": 0, "reused": 0
+            },
+            "notes": "", "sites": [], "apps": [], "fields": [], "passkeys": [], "history": 0, "card": null,
+            "password_length": 7
+        }))
+        .unwrap(),
+    )
+}
+
+fn snapshot(items: &[(&str, u64)]) -> Snapshot {
+    Snapshot {
+        items: items.iter().map(|(id, modified)| detail_of(id, *modified).summary).collect(),
+        ..Snapshot::default()
+    }
+}
+
+fn showing(harness: &mut glide_sdk::Harness<App>, items: &[(&str, u64)], selected: &str) -> ItemRef {
+    let item = ItemRef::new(LOCAL, selected);
+    harness.message(Message::Loaded(Ok(snapshot(items))));
+    harness.message(Message::Select(item.clone()));
+    let modified = items.iter().find(|(id, _)| *id == selected).expect("a listed item").1;
+    harness.message(Message::Detail(item.clone(), Ok(Response::Item { detail: detail_of(selected, modified) })));
+    item
+}
+
+#[test]
+fn to_trash_in_the_editor_means_the_item_being_edited_not_the_one_the_search_selected() {
+    let mut harness = harness();
+    let mail = showing(&mut harness, &[("bank", 1), ("mail", 1)], "mail");
+    let secret = Hidden::new(String::new());
+    let editor = crate::editor::Editor::from_detail(&detail_of("mail", 1), &secret, &secret, &[]);
+    harness.message(Message::EditorLoaded(Box::new(editor)));
+    harness.message(Message::Query("bank".into()));
+
+    let app = harness.app();
+    assert_eq!(app.selected, Some(ItemRef::new(LOCAL, "bank")));
+    assert!(app.editor.is_some());
+    assert_eq!(app.trash_target(), Some(mail));
+}
+
+#[test]
+fn a_revealed_password_survives_a_search_and_a_sync_that_changed_nothing() {
+    let mut harness = harness();
+    let mail = showing(&mut harness, &[("bank", 1), ("mail", 1)], "mail");
+    let secret = Hidden::new("hunter2".to_string());
+    harness.message(Message::Revealed(mail.clone(), Ok(Response::Secret { secret: secret.clone() })));
+
+    harness.message(Message::Query("mai".into()));
+    harness.message(Message::Loaded(Ok(snapshot(&[("bank", 2), ("mail", 1)]))));
+    assert!(harness.app().revealed.is_some());
+
+    harness.message(Message::Loaded(Ok(snapshot(&[("bank", 2), ("mail", 2)]))));
+    assert!(harness.app().revealed.is_none(), "the item changed, so the shown password may be an old one");
+
+    harness.message(Message::Revealed(mail, Ok(Response::Secret { secret })));
+    harness.message(Message::Query("bank".into()));
+    assert!(harness.app().revealed.is_none(), "another item is selected now");
+}
+
+#[test]
+fn the_wish_to_change_a_password_never_moves_to_another_item() {
+    let mut harness = harness();
+    let mail = showing(&mut harness, &[("bank", 1), ("mail", 1)], "bank");
+    let mail = ItemRef { id: "mail".into(), ..mail };
+    harness.message(Message::ChangePasswordOf(mail.clone()));
+    assert_eq!(harness.app().edit_when_loaded, Some(mail.clone()));
+    harness.message(Message::Loaded(Ok(snapshot(&[("bank", 1), ("mail", 1)]))));
+    assert_eq!(harness.app().edit_when_loaded, Some(mail.clone()), "a sync in between keeps it");
+    harness.message(Message::Select(ItemRef::new(LOCAL, "bank")));
+    assert!(harness.app().edit_when_loaded.is_none() && !harness.app().generate_on_edit);
+
+    harness.message(Message::ChangePasswordOf(mail.clone()));
+    harness.message(Message::Detail(mail, Ok(Response::Locked)));
+    assert!(harness.app().edit_when_loaded.is_none() && !harness.app().generate_on_edit);
+}
+
+#[test]
+fn an_editor_that_is_saving_takes_no_second_save_until_the_first_one_failed() {
+    use crate::editor::{Editor, Event};
+
+    let mut harness = harness();
+    let editor = Editor::blank(glide_ipc::keychain::ItemKind::Note, LOCAL.into());
+    harness.message(Message::EditorLoaded(Box::new(editor)));
+    harness.message(Message::Editor(Event::Name("Door".into())));
+    harness.message(Message::Editor(Event::Save));
+    harness.message(Message::Editor(Event::Name("Window".into())));
+    let editor = harness.app().editor.as_ref().expect("still open");
+    assert!(editor.saving);
+    assert_eq!(editor.name, "Door", "what is typed now would not be saved");
+
+    harness.message(Message::Saved(Err("no network".into())));
+    assert!(harness.app().editor.as_ref().is_some_and(|editor| !editor.saving));
+    harness.message(Message::Editor(Event::Save));
+    harness.message(Message::Saved(Ok(Response::Saved { item: ItemRef::new(LOCAL, "door") })));
+    assert!(harness.app().editor.is_none());
+}
+
+#[test]
+fn an_export_that_was_closed_does_not_come_back_with_its_data() {
+    use crate::transfer::{Event, Transfer};
+
+    let mut harness = harness();
+    let exported = || Message::Transfer(Event::Exported(Ok(Response::Exported { data: "{}".into(), count: 1 })));
+    for close in [true, false] {
+        harness.message(Message::Transfer(Event::Export));
+        harness.message(Message::Transfer(Event::ExportPassword("a".into())));
+        harness.message(Message::Transfer(Event::ExportRepeat("a".into())));
+        harness.message(Message::Transfer(Event::ExportSubmit));
+        if close {
+            harness.message(Message::Transfer(Event::Close));
+        }
+        harness.message(exported());
+        assert_eq!(matches!(harness.app().transfer, Some(Transfer::Saving { .. })), !close);
+    }
+}
+
+#[test]
+fn an_open_send_follows_the_list_and_ticks_by_the_minute() {
+    use std::time::Duration;
+
+    use crate::sends::Event;
+
+    let sends = |disabled: bool| Snapshot {
+        sends: vec![
+            serde_json::from_value(serde_json::json!({
+                "vault": "bw", "id": "one", "name": "Wifi", "link": "https://send/#a", "created": 0,
+                "expires": null, "deletion": 4_000_000_000u64, "max_access": null, "access_count": 0,
+                "disabled": disabled, "has_password": false, "hide_text": false, "hide_email": false
+            }))
+            .unwrap(),
+        ],
+        ..Snapshot::default()
+    };
+    let mut harness = harness();
+    assert_eq!(harness.app().tick_period(), None);
+    harness.message(Message::Loaded(Ok(sends(false))));
+    harness.message(Message::Section(crate::model::Section::Sends));
+    harness.message(Message::Sends(Event::Select("bw".into(), "one".into())));
+    assert_eq!(harness.app().tick_period(), Some(Duration::from_mins(1)));
+
+    harness.message(Message::Loaded(Ok(sends(true))));
+    assert!(harness.app().send.created.as_ref().is_some_and(|send| send.disabled));
+
+    harness.message(Message::Sends(Event::CopyLink));
+    assert_eq!(harness.app().tick_period(), Some(Duration::from_secs(1)));
+    harness.app_mut().now += 2;
+    assert_eq!(harness.app().tick_period(), Some(Duration::from_mins(1)));
 }

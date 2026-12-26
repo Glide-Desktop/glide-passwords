@@ -87,7 +87,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .size(TextStyle::BODY.size_px)
         .height(if editor.kind == ItemKind::Note { 260.0 } else { 84.0 })
         .padding(Padding::from([SP2, SP3]));
-    form = form.push(labelled(t(Key::NotesPlaceholder), notes, &paint));
+    form = form.push(labelled(t(Key::NotesPlaceholder), ui::resting_caret(notes), &paint));
 
     let body = ui::scrollable(&paint, container(form).padding(Padding::from([SP5, SP6])).width(Fill)).height(Fill);
     column![bar(app, head), ui::separator(&paint), body, ui::separator(&paint), bar(app, actions(app, editor))]
@@ -250,7 +250,7 @@ fn actions<'a>(app: &'a App, editor: &Editor) -> Row<'a, Message> {
     footer
         .push(Space::new().width(Fill))
         .push(ui::secondary(&paint, t(Key::Cancel), Message::Editor(Event::Cancel)))
-        .push(ui::primary(&paint, t(Key::Save), Message::Editor(Event::Save)))
+        .push(ui::button(&paint, t(Key::Save), Tone::Accent, (!editor.saving).then_some(Message::Editor(Event::Save))))
 }
 
 fn password_block<'a>(app: &'a App, editor: &'a Editor) -> Element<'a, Message> {

@@ -81,7 +81,7 @@ pub struct App {
     pub settings: bool,
     pub transfer: Option<crate::transfer::Transfer>,
     pub password_change: Option<crate::settings::PasswordChange>,
-    pub edit_when_loaded: bool,
+    pub edit_when_loaded: Option<ItemRef>,
     pub generate_on_edit: bool,
     pub conflict_pick: usize,
     pub conflict_open: bool,
@@ -154,7 +154,7 @@ impl App {
             settings: false,
             transfer: None,
             password_change: None,
-            edit_when_loaded: false,
+            edit_when_loaded: None,
             generate_on_edit: false,
             conflict_pick: 1,
             conflict_open: false,
@@ -256,7 +256,8 @@ impl App {
     pub fn update(&mut self, message: Message, shell: &mut Shell<Message>) -> Task<Message> {
         match message {
             Message::Window(action) => shell.window_action(action),
-            Message::Changed | Message::CheckAgain => return self.reload(),
+            Message::Changed => return self.reload(),
+            Message::CheckAgain => return Task::batch([self.check_leaks(), self.reload()]),
             Message::Loaded(Ok(snapshot)) => return self.loaded(snapshot),
             Message::Loaded(Err(err)) => {
                 self.failure = Some(err);
@@ -316,7 +317,10 @@ impl App {
                 return self.open_editor(item.as_ref(), kind);
             }
             Message::EditorLoaded(editor) => self.editor_loaded(editor),
-            Message::EditorUnavailable => shell.toast(self.t(Key::EditorUnavailable)),
+            Message::EditorUnavailable => {
+                self.generate_on_edit = false;
+                shell.toast(self.t(Key::EditorUnavailable));
+            }
             Message::Editor(event) => return editor::update(self, event, shell),
             Message::Saved(result) => return self.saved(result, shell),
             Message::Trash => return self.trash(shell),
@@ -363,8 +367,8 @@ impl App {
 
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![Subscription::run(client::changes).map(|()| Message::Changed)];
-        if self.code.is_some() || self.section == Section::Sends {
-            subscriptions.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Tick));
+        if let Some(period) = self.tick_period() {
+            subscriptions.push(iced::time::every(period).map(|_| Message::Tick));
         }
         if self.failure.is_some() {
             subscriptions.push(iced::time::every(RETRY).map(|_| Message::Reload));

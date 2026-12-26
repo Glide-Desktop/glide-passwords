@@ -98,6 +98,11 @@ fn chosen_server<'a>(servers: &[&'a Vault], wanted: &str) -> Option<&'a Vault> {
 }
 
 impl SendForm {
+    #[must_use]
+    pub fn link_copied(&self, now: u64) -> bool {
+        self.copied_at.is_some_and(|at| now < at + COPIED_HOLD)
+    }
+
     fn target(&self, vaults: &[Vault]) -> String {
         if self.editing.is_some() && !self.vault.is_empty() {
             return self.vault.clone();
@@ -245,6 +250,7 @@ pub fn update(app: &mut App, event: Event, shell: &mut Shell<Message>) -> Task<M
         Event::CopyLink => {
             if let Some(send) = &form.created {
                 let link = send.link.clone();
+                app.now = unix_now();
                 form.copied_at = Some(app.now);
                 return iced::clipboard::write(link);
             }

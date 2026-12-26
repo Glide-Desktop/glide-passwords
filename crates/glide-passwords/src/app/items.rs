@@ -61,18 +61,30 @@ impl App {
 
     pub(super) fn saved(&mut self, result: Result<Response, String>, shell: &mut Shell<Message>) -> Task<Message> {
         if let Ok(Response::Saved { item }) = result {
+            if self.editor.as_ref().is_some_and(|editor| !editor.saving) {
+                shell.toast(self.t(Key::Saved));
+                return self.reload();
+            }
             self.editor = None;
             self.generator = None;
+            self.revealed = None;
             shell.toast(self.t(Key::Saved));
             self.selected = Some(item);
             return self.reload();
+        }
+        if let Some(editor) = self.editor.as_mut() {
+            editor.saving = false;
         }
         self.after(&result, shell);
         Task::none()
     }
 
+    pub(super) fn trash_target(&self) -> Option<ItemRef> {
+        self.editor.as_ref().and_then(|editor| editor.item.clone()).or_else(|| self.selected.clone())
+    }
+
     pub(super) fn trash(&mut self, shell: &mut Shell<Message>) -> Task<Message> {
-        let Some(item) = self.selected.clone() else {
+        let Some(item) = self.trash_target() else {
             return Task::none();
         };
         self.editor = None;
@@ -119,11 +131,11 @@ impl App {
     pub(super) fn change_password_of(&mut self, item: ItemRef) -> Task<Message> {
         let site = self.summary(&item).and_then(|summary| summary.sites.first().cloned());
         self.section = Section::All;
-        let select = self.select(item);
+        let select = self.select(item.clone());
         if let Some(site) = site {
             open_detached(with_scheme(&site));
         }
-        self.edit_when_loaded = true;
+        self.edit_when_loaded = Some(item);
         self.generate_on_edit = true;
         select
     }

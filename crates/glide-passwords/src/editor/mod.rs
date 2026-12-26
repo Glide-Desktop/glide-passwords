@@ -14,6 +14,7 @@ use crate::i18n::Key;
 
 pub use view::view;
 
+#[allow(clippy::struct_excessive_bools)] // Independent flags of one open form
 pub struct Editor {
     pub item: Option<ItemRef>,
     pub vault: String,
@@ -37,6 +38,7 @@ pub struct Editor {
     pub expiry: String,
     pub brand: String,
     pub invalid: bool,
+    pub saving: bool,
 }
 
 impl std::fmt::Debug for Editor {
@@ -70,6 +72,7 @@ impl Clone for Editor {
             expiry: self.expiry.clone(),
             brand: self.brand.clone(),
             invalid: self.invalid,
+            saving: self.saving,
         }
     }
 }
@@ -111,6 +114,7 @@ impl Editor {
             expiry: String::new(),
             brand: String::new(),
             invalid: false,
+            saving: false,
         }
     }
 
@@ -152,6 +156,7 @@ impl Editor {
             expiry: card.expiry,
             brand: card.brand,
             invalid: false,
+            saving: false,
         }
     }
 
@@ -237,6 +242,9 @@ pub fn update(app: &mut App, event: Event, shell: &mut Shell<Message>) -> Task<M
     let Some(editor) = app.editor.as_mut() else {
         return Task::none();
     };
+    if editor.saving && !matches!(event, Event::Cancel) {
+        return Task::none();
+    }
     match event {
         Event::ScanQr => return crate::scan::screen(|result| Message::Editor(Event::Scanned(result))),
         Event::Scanned(Ok(codes)) => match crate::scan::first_totp(&codes) {
@@ -308,18 +316,14 @@ pub fn update(app: &mut App, event: Event, shell: &mut Shell<Message>) -> Task<M
         Event::Code(value) => editor.code = value,
         Event::Expiry(value) => editor.expiry = value,
         Event::Brand(value) => editor.brand = value,
-        Event::Generate => {
-            if app.generator.is_some() {
-                app.generator = None;
-            } else {
-                app.generator = Some(Generating::fresh());
-            }
-        }
+        Event::Generate => app.generator = app.generator.is_none().then(Generating::fresh),
         Event::Save => {
             if !editor.valid() {
                 editor.invalid = true;
                 return Task::none();
             }
+            editor.saving = true;
+            app.generator = None;
             let draft = editor.draft();
             return ask(Request::Save { draft: Box::new(draft) }, Message::Saved);
         }
